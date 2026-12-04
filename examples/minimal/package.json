@@ -1,7 +1,7 @@
 {
   "name": "miloa-plugin-example-minimal",
   "private": true,
-  "packageManager": "pnpm@11.20.0",
+  "packageManager": "pnpm@11.29.0",
   "type": "module",
   "scripts": {
     "build": "vite build",

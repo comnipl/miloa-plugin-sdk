@@ -1,6 +1,6 @@
 {
   "name": "@comnipl/miloa-plugin-sdk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "SDK for building miloa view plugins that run inside a sandboxed iframe",
   "type": "module",
   "exports": {
@@ -50,13 +50,13 @@
     "eslint": "^10.2.1",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.0.0",
-    "jsdom": "^30.0.0",
+    "jsdom": "^31.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tsdown": "^0.23.0",
     "typescript": "npm:@typescript/typescript6@~6.0.0",
     "typescript-eslint": "^8.58.1",
-    "vite": "8.2.1",
+    "vite": "8.4.0",
     "vitest": "^4.1.2"
   },
   "license": "Apache-2.0",
