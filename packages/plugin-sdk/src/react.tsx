@@ -2,7 +2,7 @@ import { Component, useEffect, useRef, type ComponentType, type ReactNode } from
 import { createRoot } from 'react-dom/client';
 
 import { createPluginClient } from './client';
-import { toError } from './hooks';
+import { toError, useOpenUrl } from './hooks';
 import { MiloaProvider, useMiloaContext } from './provider';
 import {
   applySettingsLayoutStyles,
@@ -13,13 +13,17 @@ import { FRAME_ERROR_MESSAGE_TYPE, type FrameErrorMessage } from '@comnipl/miloa
 export { MiloaProvider } from './provider';
 export {
   useAllEntries,
+  useDownloadFile,
   useDraftConfig,
   useEntry,
   useEntryCounts,
   useEntryMutations,
   useEntrySearch,
+  useFiles,
+  useFileUrl,
   useMiloa,
   useOpenEntry,
+  useOpenUrl,
   useTags,
   useWatch,
   type AllEntriesParams,
@@ -29,11 +33,34 @@ export {
   type UseEntryResult,
   type UseEntryCountsResult,
   type UseEntrySearchResult,
+  type UseFilesResult,
+  type UseFileUrlResult,
   type UseTagsResult,
   type UseWatchResult,
   type WatchSpec,
 } from './hooks';
 export { usePrint, type PrintOptions } from './print';
+
+/** Routes clicks and middle clicks through the host so the plugin stays in its frame. */
+export function ExternalLink({ href, children }: { href: string; children: ReactNode }): ReactNode {
+  const openUrl = useOpenUrl();
+  return (
+    <a
+      href={href}
+      onClick={event => {
+        event.preventDefault();
+        openUrl(href);
+      }}
+      onAuxClick={event => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        openUrl(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
 
 function reportFrameError(error: unknown): void {
   const message: FrameErrorMessage = {

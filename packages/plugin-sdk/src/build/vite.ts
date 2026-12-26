@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PLUGIN_API_SCOPES, PLUGIN_LIMITS } from '@comnipl/miloa-plugin-contract';
+import { isAppScheme, PLUGIN_API_SCOPES, PLUGIN_LIMITS } from '@comnipl/miloa-plugin-contract';
 import type { Plugin } from 'vite';
 
 const packageJson = new URL('../../package.json', import.meta.url);
@@ -15,6 +15,17 @@ interface DependencyLicense {
   version: string;
   identifier?: string;
   text?: string;
+}
+
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function isExternalImageHost(pattern: string): boolean {
+  if (pattern === '*') return true;
+  const wildcard = pattern.startsWith('*.');
+  const host = wildcard ? pattern.slice(2) : pattern;
+  if (host.length > 253 || /(?:^|\.)(?:localhost|[0-9]+|0x[0-9a-f]*)$/.test(host)) return false;
+  const labels = host.split('.');
+  return (!wildcard || labels.length >= 2) && labels.every(label => hostLabel.test(label));
 }
 
 function readManifest(file: string, sdk: string) {
@@ -44,7 +55,26 @@ function readManifest(file: string, sdk: string) {
     throw new Error(`manifest.permissions.api must contain at most ${PLUGIN_LIMITS.apiScopes} recognized scopes`);
   }
   if ('network' in permissions && (!Array.isArray(permissions.network) || permissions.network.length !== 0)) {
-    throw new Error('manifest.permissions.network must be empty: plugins cannot reach external hosts');
+    throw new Error('manifest.permissions.network must be empty');
+  }
+  if ('external_images' in permissions) {
+    const hosts = permissions.external_images;
+    if (!Array.isArray(hosts) || hosts.length > PLUGIN_LIMITS.externalImageHosts
+      || (hosts.length > 1 && hosts.includes('*'))
+      || hosts.some(host => typeof host !== 'string' || !isExternalImageHost(host))) {
+      throw new Error(`manifest.permissions.external_images must contain at most ${PLUGIN_LIMITS.externalImageHosts} lowercase host patterns or * alone`);
+    }
+  }
+  if ('app_schemes' in permissions) {
+    const schemes = permissions.app_schemes;
+    if (!Array.isArray(schemes) || schemes.length > PLUGIN_LIMITS.appSchemes
+      || new Set(schemes).size !== schemes.length
+      || schemes.some(scheme => typeof scheme !== 'string' || !isAppScheme(scheme))) {
+      throw new Error(`manifest.permissions.app_schemes must contain at most ${PLUGIN_LIMITS.appSchemes} distinct allowed app schemes`);
+    }
+    if (schemes.length > 0 && !('api' in permissions && Array.isArray(permissions.api) && permissions.api.includes('ui:open_url'))) {
+      throw new Error('manifest.permissions.app_schemes requires ui:open_url');
+    }
   }
   if (Buffer.byteLength(JSON.stringify(manifest)) > PLUGIN_LIMITS.manifestBytes) {
     throw new Error(`manifest must not exceed ${PLUGIN_LIMITS.manifestBytes} bytes`);

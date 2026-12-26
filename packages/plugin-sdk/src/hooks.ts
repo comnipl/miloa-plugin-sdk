@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PluginClient } from './client';
+import { readFile } from './files';
 import { useMiloaContext } from './provider';
 import {
   ENTRY_SEARCH_PAGE_SIZE,
+  MAX_FILE_QUERY_IDS,
   type GrantedPermissions,
   type PluginFrameMode,
   type PluginTheme,
@@ -17,6 +19,7 @@ import {
   type EntryPage,
   type EntrySort,
   type EntryUpdate,
+  type FileInfo,
   type FilterNode,
   type ReplaceEntryBody,
   type SearchEntries,
@@ -401,6 +404,84 @@ export function useEntry(id: string | null, opts: { live?: boolean } = {}): UseE
   return { entry, loading, refreshing, error, refetch };
 }
 
+export interface UseFilesResult {
+  files: Readonly<Record<string, FileInfo>>;
+  loading: boolean;
+  refreshing: boolean;
+  error: Error | null;
+  refetch: () => void;
+}
+
+const NO_FILES: Readonly<Record<string, FileInfo>> = {};
+
+/** Reads metadata in batches. Missing and unreadable files have no key. */
+export function useFiles(fileIds: readonly string[] | null): UseFilesResult {
+  const { client } = useMiloaContext();
+  const ids = useJsonKeyedParams(fileIds);
+  const load = useMemo(() => {
+    if (!ids?.length) return null;
+    return async (signal: AbortSignal) => {
+      const files: Record<string, FileInfo> = {};
+      for (let i = 0; i < ids.length; i += MAX_FILE_QUERY_IDS) {
+        signal.throwIfAborted();
+        const result = await client.request('files.get', { file_ids: ids.slice(i, i + MAX_FILE_QUERY_IDS) });
+        Object.assign(files, result.files);
+      }
+      return files;
+    };
+  }, [client, ids]);
+  const { data: files, loading, refreshing, error, refetch } = useLiveRequest(load, NO_FILES, null);
+  return { files, loading, refreshing, error, refetch };
+}
+
+export interface UseFileUrlResult {
+  url: string | null;
+  loading: boolean;
+  error: Error | null;
+  refetch: () => void;
+}
+
+/** The URL belongs to this hook. Changing the file, refetching or unmounting revokes it. */
+export function useFileUrl(fileId: string | null, options: { maxBytes?: number } = {}): UseFileUrlResult {
+  const { client } = useMiloaContext();
+  const { maxBytes } = options;
+  const [revision, setRevision] = useState(0);
+  const refetch = useCallback(() => setRevision(n => n + 1), []);
+  const request = useMemo(() => fileId === null ? null : { client, fileId, maxBytes, revision },
+    [client, fileId, maxBytes, revision]);
+  const [result, setResult] = useState<{ request: typeof request; url: string | null; error: Error | null }>();
+
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let url: string | undefined;
+    void readFile(request.client, request.fileId, { maxBytes: request.maxBytes, signal }).then(blob => {
+      if (signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setResult({ request, url, error: null });
+    }).catch(error => {
+      if (!signal.aborted) setResult({ request, url: null, error: toError(error) });
+    });
+    return () => {
+      controller.abort();
+      if (url !== undefined) URL.revokeObjectURL(url);
+      setResult(undefined);
+    };
+  }, [request]);
+
+  const current = result?.request === request ? result : null;
+  return { url: current?.url ?? null, loading: request !== null && !current, error: current?.error ?? null, refetch };
+}
+
+/** Call from a user action. The promise resolves once the host accepts the download. */
+export function useDownloadFile(): (fileId: string) => Promise<void> {
+  const { client } = useMiloaContext();
+  return useCallback(async (fileId: string) => {
+    await client.request('ui.download_file', { file_id: fileId });
+  }, [client]);
+}
+
 export interface UseTagsResult {
   tags: readonly Tag[];
   /** true while waiting for the first result or error. */
@@ -464,6 +545,16 @@ export function useOpenEntry(): (entryId: string) => void {
     },
     [client],
   );
+}
+
+/** Call during a user gesture. Use `client.request('ui.open_url', { url })` to handle errors. */
+export function useOpenUrl(): (url: string) => void {
+  const { client } = useMiloaContext();
+  return useCallback((url: string) => {
+    client.request('ui.open_url', { url }).catch((error: unknown) => {
+      console.error('@comnipl/miloa-plugin-sdk: ui.open_url failed', error);
+    });
+  }, [client]);
 }
 
 /**

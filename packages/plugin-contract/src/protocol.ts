@@ -16,7 +16,7 @@ import type {
 } from './data';
 import type { PluginApiScope } from './manifest';
 
-export const PROTOCOL_VERSION = { major: 4, minor: 0 } as const;
+export const PROTOCOL_VERSION = { major: 4, minor: 1 } as const;
 
 export interface ProtocolVersion {
   major: number;
@@ -35,6 +35,16 @@ export const MAX_WATCHES_PER_FRAME = 64;
 /** Maximum number of tags that one watch can list in `tag_ids`. */
 export const MAX_WATCH_TAG_IDS = 256;
 
+export const MAX_FILE_QUERY_IDS = 100;
+export const MAX_FILE_READ_BYTES = 4 * 1024 * 1024;
+
+export interface FileInfo {
+  readonly filename: string;
+  readonly content_type: string;
+  readonly size: number;
+  readonly status: 'uploading' | 'finalizing' | 'ready' | 'failed';
+}
+
 export type PluginTheme = 'dark' | 'light';
 
 /** What the frame is for. `view` is the view itself; `settings` is the settings UI in the view settings pane. */
@@ -43,6 +53,10 @@ export type PluginFrameMode = 'view' | 'settings';
 /** Permissions that the user approved at install time. */
 export interface GrantedPermissions {
   api: PluginApiScope[];
+  /** Absent or empty when no external images were approved. Older hosts omit this field. */
+  external_images?: string[];
+  /** Older hosts omit this field, which grants no app schemes. */
+  app_schemes?: string[];
 }
 
 export const FRAME_READY_MESSAGE_TYPE = 'miloa:frame-ready';
@@ -130,8 +144,12 @@ export interface PluginRpcSchema {
   'entries.delete': { params: EntryIdParams; result: null };
   'events.watch': { params: { tag_ids: readonly string[] | null }; result: { watch_id: string } };
   'events.unwatch': { params: { watch_id: string }; result: null };
+  'files.get': { params: { file_ids: readonly string[] }; result: { files: Readonly<Record<string, FileInfo>> } };
+  'files.read': { params: { file_id: string; offset: number; length: number }; result: { data: ArrayBuffer } };
+  'ui.download_file': { params: { file_id: string }; result: null };
   'tags.list': { params: null; result: readonly Tag[] };
   'ui.open_entry': { params: UiOpenEntryParams; result: null };
+  'ui.open_url': { params: { url: string }; result: null };
   'ui.print': { params: UiPrintParams; result: null };
   'view.set_draft_config': { params: ViewSetDraftConfigParams; result: null };
   'view.set_content_height': { params: ViewSetContentHeightParams; result: null };
@@ -153,8 +171,12 @@ export const PLUGIN_RPC_METHODS = [
   'entries.delete',
   'events.watch',
   'events.unwatch',
+  'files.get',
+  'files.read',
+  'ui.download_file',
   'tags.list',
   'ui.open_entry',
+  'ui.open_url',
   'ui.print',
   'view.set_draft_config',
   'view.set_content_height',
@@ -176,8 +198,12 @@ export const METHOD_SCOPES: Record<PluginRpcMethod, PluginApiScope | null> = {
   'entries.delete': 'entries:write',
   'events.watch': 'entries:read',
   'events.unwatch': null,
+  'files.get': 'files:read',
+  'files.read': 'files:read',
+  'ui.download_file': 'ui:download',
   'tags.list': 'tags:read',
   'ui.open_entry': 'ui:navigate',
+  'ui.open_url': 'ui:open_url',
   'ui.print': 'ui:print',
   'view.set_draft_config': null,
   'view.set_content_height': null,
@@ -185,6 +211,8 @@ export const METHOD_SCOPES: Record<PluginRpcMethod, PluginApiScope | null> = {
 
 export const RPC_ERROR_CODES = {
   permissionDenied: 'permission_denied',
+  invalidUrl: 'invalid_url',
+  userActivationRequired: 'user_activation_required',
   unknownMethod: 'unknown_method',
   apiError: 'api_error',
   internal: 'internal',
@@ -264,8 +292,12 @@ export const PROTOCOL_FEATURES = {
   'entries.delete': 0,
   'events.watch': 0,
   'events.unwatch': 0,
+  'files.get': 1,
+  'files.read': 1,
+  'ui.download_file': 1,
   'tags.list': 0,
   'ui.open_entry': 0,
+  'ui.open_url': 1,
   'ui.print': 0,
   'view.set_draft_config': 0,
   'view.set_content_height': 0,

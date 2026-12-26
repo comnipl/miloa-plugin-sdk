@@ -21,6 +21,7 @@ import {
   type RpcRequest,
 } from '@comnipl/miloa-plugin-contract';
 
+const MAX_CONCURRENT_FILE_READS = 4;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 
@@ -227,7 +228,19 @@ function parseInitPayload(payload: Record<string, unknown>): InitPayload | Error
   if (!isRecord(permissions) || !isStringArray(permissions.api)) {
     return malformed('granted_permissions.api must be an array of strings');
   }
-  return payload as unknown as InitPayload;
+  if (permissions.app_schemes !== undefined && !isStringArray(permissions.app_schemes)) {
+    return malformed('granted_permissions.app_schemes must be an array of strings');
+  }
+  const init = payload as unknown as InitPayload;
+  return { ...init, granted_permissions: { ...init.granted_permissions, app_schemes: permissions.app_schemes ?? [] } };
+}
+
+/** AbortSignal belongs to the local queue and cannot travel in the RPC payload. */
+const readSignals = new WeakMap<object, AbortSignal>();
+
+export function requestFileRange(client: PluginClient, params: PluginRpcParams<'files.read'>, signal?: AbortSignal) {
+  if (signal) readSignals.set(params, signal);
+  return client.request('files.read', params);
 }
 
 interface PendingRequest {
@@ -238,13 +251,13 @@ interface PendingRequest {
 
 function connect(init: InitPayload, port: MessagePort, timeoutMs: number): PluginClient {
   let nextId = 1;
-  let closed = false;
+  let closeReason: string | undefined;
   const pending = new Map<number, PendingRequest>();
   const listeners = new Map<PluginHostEventName, Set<(payload: unknown) => void>>();
 
   function teardown(reason: string): void {
-    if (closed) return;
-    closed = true;
+    if (closeReason !== undefined) return;
+    closeReason = reason;
     port.onmessage = null;
     port.close();
     for (const entry of pending.values()) {
@@ -302,18 +315,55 @@ function connect(init: InitPayload, port: MessagePort, timeoutMs: number): Plugi
     }
   }
 
-  function request<M extends PluginRpcMethod>(
+  let activeReads = 0;
+  const waitingReads = new Set<() => void>();
+
+  async function waitForRead(signal?: AbortSignal): Promise<void> {
+    const acquired = await new Promise<boolean>(resolve => {
+      const resume = () => {
+        signal?.removeEventListener('abort', abort);
+        waitingReads.delete(resume);
+        resolve(true);
+      };
+      const abort = () => {
+        waitingReads.delete(resume);
+        resolve(false);
+      };
+      waitingReads.add(resume);
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+    if (!acquired) signal?.throwIfAborted();
+  }
+
+  async function request<M extends PluginRpcMethod>(
     method: M,
     ...args: PluginRpcParams<M> extends null ? [params?: null] : [params: PluginRpcParams<M>]
   ): Promise<PluginRpcResult<M>> {
-    // Normalize an omitted call to a method without params (`request('tags.list')`) to null.
-    // For methods that require params, the types do not allow a nullish argument
-    const params: unknown = args[0] ?? null;
+    if (closeReason !== undefined) {
+      throw new PluginRpcError(RPC_ERROR_CODES.internal, 'plugin client is closed');
+    }
+    const params = args[0] ?? null;
+    if (method !== 'files.read') return send(method, params);
+    const signal = params === null ? undefined : readSignals.get(params);
+    if (activeReads === MAX_CONCURRENT_FILE_READS) {
+      signal?.throwIfAborted();
+      await waitForRead(signal);
+    } else {
+      activeReads++;
+    }
+    try {
+      if (closeReason !== undefined) throw new PluginRpcError(RPC_ERROR_CODES.internal, closeReason);
+      signal?.throwIfAborted();
+      return await send(method, params);
+    } finally {
+      const next = waitingReads.values().next().value;
+      if (next) next();
+      else activeReads--;
+    }
+  }
+
+  function send<M extends PluginRpcMethod>(method: M, params: unknown): Promise<PluginRpcResult<M>> {
     return new Promise((resolve, reject) => {
-      if (closed) {
-        reject(new PluginRpcError(RPC_ERROR_CODES.internal, 'plugin client is closed'));
-        return;
-      }
       const error = hostFeatureError(init.protocol_version.minor, method, params);
       if (error !== null) {
         reject(error);

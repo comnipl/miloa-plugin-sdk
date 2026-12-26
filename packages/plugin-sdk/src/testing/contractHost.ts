@@ -1,5 +1,7 @@
 import {
   ENTRY_SEARCH_PAGE_SIZE,
+  MAX_FILE_QUERY_IDS,
+  MAX_FILE_READ_BYTES,
   MAX_WATCHES_PER_FRAME,
   MAX_WATCH_TAG_IDS,
   METHOD_SCOPES,
@@ -19,6 +21,7 @@ import {
   type EntryUpdate,
   type EntryUpdateParams,
   type FieldValue,
+  type FileInfo,
   type InitPayload,
   type PluginHostEventName,
   type PluginHostEventPayloads,
@@ -31,7 +34,16 @@ import {
 } from '@comnipl/miloa-plugin-contract';
 import { hostFeatureError, PluginRpcError, type PluginClient } from '../client';
 
+export interface FileFixture {
+  readonly filename: string;
+  readonly content_type: string;
+  readonly data: Uint8Array;
+  /** Defaults to ready. */
+  readonly status?: FileInfo['status'];
+}
+
 export interface ContractHostData {
+  readonly files?: Readonly<Record<string, FileFixture>>;
   readonly tags: readonly Tag[];
   readonly entries: readonly Entry[];
 }
@@ -42,6 +54,8 @@ export interface ContractHostOptions {
   readonly init?: Partial<InitPayload>;
   /** Maximum entries per page. Defaults to `ENTRY_SEARCH_PAGE_SIZE`. Make it small to test paging. */
   readonly pageSize?: number;
+  /** Defaults to true for download and external link requests. */
+  readonly userActivation?: boolean;
 }
 
 export interface RecordedCall {
@@ -86,10 +100,12 @@ type ParamKeys<T> = Readonly<Record<keyof T, true>>;
 
 const apiError = (message: string) => new PluginRpcError(RPC_ERROR_CODES.apiError, message);
 
-function readParams<T>(keys: ParamKeys<T>, method: PluginRpcMethod, params: unknown): T {
+const invalidFileParams = (message: string) => new PluginRpcError(RPC_ERROR_CODES.internal, message);
+
+function readParams<T>(keys: ParamKeys<T>, method: PluginRpcMethod, params: unknown, invalid = apiError): T {
   if (typeof params !== 'object' || params === null || Array.isArray(params)
     || Object.keys(params).some(key => !Object.prototype.hasOwnProperty.call(keys, key))) {
-    throw apiError(`invalid params for ${method}`);
+    throw invalid(`invalid params for ${method}`);
   }
   return params as T;
 }
@@ -121,6 +137,14 @@ function matchesArchive(entry: Entry, archived: ArchivedEntries = 'exclude'): bo
 /** Answers RPCs with fixture data. Search and count apply `archived` and ignore filters and sort orders. */
 export function createContractHost(options: ContractHostOptions): ContractHost {
   const { tags } = options.data;
+  const files = new Map(Object.entries(options.data.files ?? {}));
+
+  function readyFile(id: string): FileFixture {
+    if (typeof id !== 'string' || !ULID_PATTERN.test(id)) throw invalidFileParams('Invalid file ID');
+    const file = files.get(id);
+    if (!file || (file.status ?? 'ready') !== 'ready') throw apiError('File unavailable');
+    return file;
+  }
   const entries = new Map<string, Entry>();
   for (const entry of options.data.entries) {
     if (entry.deleted_at === null) entries.set(entry.id, entry);
@@ -328,8 +352,49 @@ export function createContractHost(options: ContractHostOptions): ContractHost {
       watches.delete(watch_id);
       return null;
     },
+    'files.get': params => {
+      const { file_ids } = readParams<PluginRpcParams<'files.get'>>({ file_ids: true }, 'files.get', params, invalidFileParams);
+      if (!Array.isArray(file_ids) || file_ids.length < 1 || file_ids.length > MAX_FILE_QUERY_IDS) {
+        throw invalidFileParams('Invalid number of file IDs');
+      }
+      const result: Record<string, FileInfo> = {};
+      for (const id of file_ids) {
+        if (typeof id !== 'string' || !ULID_PATTERN.test(id)) throw invalidFileParams('Invalid file ID');
+        const file = files.get(id);
+        if (file) result[id] = {
+          filename: file.filename, content_type: file.content_type, size: file.data.byteLength, status: file.status ?? 'ready',
+        };
+      }
+      return { files: result };
+    },
+    'files.read': params => {
+      const { file_id, offset, length } = readParams<PluginRpcParams<'files.read'>>(
+        { file_id: true, offset: true, length: true }, 'files.read', params, invalidFileParams,
+      );
+      if (!Number.isSafeInteger(offset) || offset < 0
+        || !Number.isSafeInteger(length) || length < 1 || length > MAX_FILE_READ_BYTES) {
+        throw invalidFileParams('Invalid file range');
+      }
+      const { data } = readyFile(file_id);
+      if (offset > data.byteLength) throw apiError('Invalid file range');
+      return { data: new Uint8Array(data.subarray(offset, offset + length)).buffer };
+    },
+    'ui.download_file': params => {
+      if (options.userActivation === false) {
+        throw new PluginRpcError(RPC_ERROR_CODES.userActivationRequired, 'Download requires a user action');
+      }
+      const { file_id } = readParams<PluginRpcParams<'ui.download_file'>>({ file_id: true }, 'ui.download_file', params, invalidFileParams);
+      readyFile(file_id);
+      return null;
+    },
     'tags.list': () => tags,
     'ui.open_entry': () => null,
+    'ui.open_url': () => {
+      if (options.userActivation === false) {
+        throw new PluginRpcError(RPC_ERROR_CODES.userActivationRequired, 'Opening a link requires a user action');
+      }
+      return null;
+    },
     'ui.print': () => null,
     'view.set_draft_config': () => null,
     'view.set_content_height': () => null,
