@@ -1,6 +1,6 @@
 {
   "name": "@comnipl/miloa-plugin-sdk",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "SDK for building miloa view plugins that run inside a sandboxed iframe",
   "type": "module",
   "exports": {

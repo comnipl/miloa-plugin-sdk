@@ -16,7 +16,7 @@ import type {
 } from './data';
 import type { PluginApiScope } from './manifest';
 
-export const PROTOCOL_VERSION = { major: 4, minor: 1 } as const;
+export const PROTOCOL_VERSION = { major: 4, minor: 2 } as const;
 
 export interface ProtocolVersion {
   major: number;
@@ -305,6 +305,8 @@ export const PROTOCOL_FEATURES = {
   'tags_changed': 0,
   'theme_changed': 0,
   'config_changed': 0,
+  'entries.create:icon': 2,
+  'entries.update:update.icon': 2,
 } satisfies Record<PluginRpcMethod | PluginHostEventName, number> & Partial<Record<`${PluginRpcMethod}:${string}`, number>>;
 
 export interface RpcEvent {

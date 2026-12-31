@@ -90,10 +90,10 @@ const searchKeys: ParamKeys<SearchEntries> = {
 };
 const countKeys: ParamKeys<CountEntries> = { filter: true, archived: true };
 const createKeys: ParamKeys<CreateEntry> = {
-  title: true, body: true, tag_ids: true, field_values: true, time_zone: true,
+  title: true, icon: true, body: true, tag_ids: true, field_values: true, time_zone: true,
 };
 const updateKeys: ParamKeys<UpdateEntry> = {
-  title: true, add_tag_ids: true, remove_tag_ids: true, field_values: true, time_zone: true, archived: true,
+  title: true, icon: true, add_tag_ids: true, remove_tag_ids: true, field_values: true, time_zone: true, archived: true,
 };
 
 type ParamKeys<T> = Readonly<Record<keyof T, true>>;
@@ -230,6 +230,8 @@ export function createContractHost(options: ContractHostOptions): ContractHost {
     const entry: Entry = {
       id: newEntryId(now),
       title: input.title ?? '',
+      icon: input.icon ?? null,
+      icon_derived_by: null,
       body: input.body ?? '',
       tag_ids: input.tag_ids ?? [],
       attached_tag_ids: input.tag_ids ?? [],
@@ -265,6 +267,7 @@ export function createContractHost(options: ContractHostOptions): ContractHost {
     const next: Entry = {
       ...entry,
       title: change.title ?? entry.title,
+      ...(change.icon === undefined ? {} : { icon: change.icon }),
       tag_ids: editTags(entry.tag_ids, change),
       attached_tag_ids: editTags(entry.attached_tag_ids ?? entry.tag_ids, change),
       field_values: fieldValues,

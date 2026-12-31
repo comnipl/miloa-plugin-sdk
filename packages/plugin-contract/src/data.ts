@@ -26,10 +26,24 @@ type ComputedError = {
   readonly range: { readonly start: number; readonly end: number } | null;
 };
 
+/**
+ * The icon of an entry. `color` of a Lucide icon is absent for the text color. A plugin frame cannot load the
+ * images of custom and member icons.
+ */
+export type EntryIcon =
+  | { readonly type: 'unicode'; readonly value: string }
+  | { readonly type: 'lucide'; readonly name: string; readonly color?: TagColor }
+  | { readonly type: 'custom'; readonly id: string }
+  | { readonly type: 'member'; readonly user_id: string };
+
 /** Entry timestamps are ISO 8601 UTC strings with milliseconds. */
 export interface Entry {
   readonly id: string;
   readonly title: string;
+  /** Null for no icon. A tag's icon derive replaces the icon set on the entry, even with null. */
+  readonly icon?: EntryIcon | null;
+  /** The tag whose icon derive supplies `icon`. Null when there is none or the viewer cannot see it. */
+  readonly icon_derived_by?: string | null;
   /** Markdown, or the empty string. */
   readonly body: string;
   /** All tags the entry carries, including derived tags. */
@@ -106,6 +120,7 @@ export interface EntryCounts {
 
 export interface CreateEntry {
   readonly title?: string;
+  readonly icon?: EntryIcon | null;
   readonly body?: string;
   readonly tag_ids?: readonly string[];
   readonly field_values?: FieldValues;
@@ -113,9 +128,11 @@ export interface CreateEntry {
   readonly time_zone?: string;
 }
 
-/** Changes the supplied title, attached tags, fields and archive status. Omitted keys keep their values. */
+/** Changes the supplied title, icon, attached tags, fields and archive status. Omitted keys keep their values. */
 export interface UpdateEntry {
   readonly title?: string;
+  /** A null value clears the icon set on the entry. */
+  readonly icon?: EntryIcon | null;
   readonly add_tag_ids?: readonly string[];
   readonly remove_tag_ids?: readonly string[];
   /** A null value clears the field. */
@@ -202,6 +219,15 @@ export type TitleToken =
 
 export interface TagDerives {
   readonly title_derive?: readonly TitleToken[];
+  /**
+   * `entry` follows `path` to an entry reference and uses that entry's icon. `path` starts on this tag or a
+   * tag it derives.
+   * `member` is the rule of the Workspace Members tag.
+   */
+  readonly icon_derive?:
+    | { readonly kind: 'fixed'; readonly icon: EntryIcon }
+    | { readonly kind: 'entry'; readonly path: readonly string[] }
+    | { readonly kind: 'member' };
   readonly tag_derives?: readonly {
     readonly tag_id: string;
     readonly field_map: readonly { readonly target: string; readonly source: readonly string[] }[];
